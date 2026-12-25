@@ -1,0 +1,40 @@
+{
+  "name": "csirt-incident-portal",
+  "version": "2.0.0",
+  "description": "CSIRT Incident Response Portal - Diskominfotik Provinsi Lampung (Node.js + Express + MySQL)",
+  "main": "src/server.js",
+  "scripts": {
+    "local": "node scripts/local.js",
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "db:migrate": "node scripts/migrate.js",
+    "db:seed-admin": "node scripts/seed-admin.js",
+    "db:backfill": "node scripts/backfill-r1.js",
+    "db:reconcile": "node scripts/reconcile-r1.js",
+    "test:r1": "node --test tests/r1.test.js",
+    "test:public": "node scripts/test-public.js",
+    "preview": "node scripts/preview.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
+    "bcryptjs": "^2.4.3",
+    "dotenv": "^16.4.7",
+    "ejs": "^3.1.10",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "express-session": "^1.18.1",
+    "helmet": "^8.0.0",
+    "multer": "^2.5.0",
+    "mysql2": "^3.11.5",
+    "nodemailer": "^11.1.0",
+    "pdf-lib": "^1.17.1",
+    "pdfkit": "^0.15.2"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

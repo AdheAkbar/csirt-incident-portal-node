@@ -1,0 +1,23 @@
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+storage/
+
+# Uploaded evidence & generated certificates
+uploads/*
+!uploads/.gitkeep
+!uploads/certificates/
+uploads/certificates/*
+!uploads/certificates/.gitkeep
+
+# Legacy PHP archive (backup lokal)
+_legacy_php/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
