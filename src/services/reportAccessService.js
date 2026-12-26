@@ -67,6 +67,8 @@ exports.list = async (id,query) => {
     if (Object.hasOwn(query,'email') || (cursor !== null && (typeof cursor !== 'string' || !/^LMP-[0-9A-Z]{4,28}$/.test(cursor))) ||
         typeof limit !== 'string' || !/^(?:[1-9]\d?|100)$/.test(limit)) throw new PublicError(400,'Parameter riwayat tidak valid.');
     const items = await incidents.list(id,cursor,Number(limit));
+    // Pertahankan bentuk respons awal untuk klien tanpa permintaan tahap teknis.
+    if (query.include_stage !== '1') for (const item of items) delete item.handling_status;
     const more = items.length > Number(limit);
     if (more) items.pop();
     return {items,next_cursor:more ? items.at(-1).ticket_ref : null};
@@ -76,4 +78,26 @@ exports.detail = async (id,ticket) => {
     const row = await incidents.detail(id,ticket);
     if (!row) throw new PublicError(404,'Laporan tidak ditemukan.');
     return row;
+};
+
+exports.addNote = async (owner,ticket,text) => {
+    if (typeof text !== 'string' || !text.trim() || text.length>3000) {
+        throw new PublicError(400,'Tulis catatan sepanjang 1 hingga 3.000 karakter.');
+    }
+    await db.withTransaction(async conn=>{
+        const [[row]] = await conn.execute(
+            'SELECT id FROM incidents WHERE reporter_id=? AND ticket_ref=? FOR UPDATE',[owner,ticket]);
+        if (!row) throw new PublicError(404,'Laporan tidak ditemukan.');
+        await conn.execute("INSERT INTO incident_events (incident_id,event_type,public_message,created_at) VALUES (?,'FOLLOW_UP',?,UTC_TIMESTAMP())",[row.id,text.trim()]);
+        await audit.record(conn,'FOLLOW_UP',row.id);
+    });
+};
+
+exports.certificate = async (owner,id) => {
+    if (!/^\d{1,20}$/.test(id)) throw new PublicError(404,'Surat tidak tersedia.');
+    const [[row]] = await db.execute(`SELECT c.storage_key FROM certificates c
+        JOIN incidents i ON i.id=c.incident_id AND c.approval_version=i.approval_version
+        WHERE c.id=? AND i.reporter_id=? AND c.state='ISSUED'
+        AND c.revoked_at IS NULL AND i.review_status='ACCEPTED'`,[id,owner]);
+    return require('../utils/privateStorage').filePath(row?.storage_key);
 };

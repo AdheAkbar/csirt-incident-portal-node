@@ -1,0 +1,5 @@
+# CSIRT Lampung
+
+Portal kerja untuk melapor, menelusuri penanganan, dan meninjau tiket. Pertahankan identitas Lampung melalui bentuk siger pada perisai dan ilustrasi pesisir pada lembar bantuan. Gunakan satu bilah 56 px, navigasi bersegmen dan pencarian cepat. Formulir dibaca dari atas ke bawah. Pada layar lebar, ringkasan tetap terlihat saat menggulir. Di ponsel, prioritaskan satu kolom dengan tombol minimal 44 px.
+
+Acuan interaksi berasal dari [Apple Mail](https://support.apple.com/en-au/guide/mail/cpmlprefview/mac) untuk daftar dan detail serta [Linear Triage](https://linear.app/docs/triage) untuk antrean kerja. Gunakan font sistem Apple, angka tabular, skala 13/15/17/21/36 px, jarak 4/8/12/16/24/32 px, radius 10/18 px. Latar #F5F5F7, lembar putih, tinta #1D1D1F, teks pendamping #595960, biru #0071E3, garis hitam 8%. Prioritas memakai #D70015, #B25000, #0071E3 dan #1A7F37 dengan teks. Batasi kaca buram pada navigasi. Gunakan transisi opacity dan transform 140–200 ms, matikan gerak saat diminta pengguna.

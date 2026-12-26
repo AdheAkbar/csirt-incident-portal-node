@@ -1,95 +1,41 @@
 'use strict';
-
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
 const PDFDocument = require('pdfkit');
+const { pipeline } = require('node:stream/promises');
+const { privateRoot } = require('./privateStorage');
 const config = require('../config/env');
 
-const TEMPLATE_WIDTH = 1111;
-const TEMPLATE_HEIGHT = 786;
-const MAX_TEXT_WIDTH = 920;
-const BASE_FONT_SIZE = 80;
-const MIN_FONT_SIZE = 32;
-// Posisi baseline di template.jpg ~410px (di antara "Diberikan Kepada" & garis horizontal)
-const NAME_BASELINE_Y = 410;
-
-/**
- * Generate sertifikat apresiasi PDF dari template.jpg + font GreatVibes.
- * Mengembalikan path relatif untuk disimpan di database (uploads/certificates/cert-xxx.pdf).
- */
-async function generateCertificatePdf(incidentId, reporterName) {
-    const safeName = String(reporterName || '').trim().slice(0, 120);
-    if (!safeName) {
-        throw new Error('Nama pelapor kosong.');
-    }
-
-    const templatePath = path.join(config.publicDir, 'assets', 'template.jpg');
-    const fontPath = path.join(config.fontsDir, 'GreatVibes-Regular-webfont.ttf');
-
-    if (!fs.existsSync(fontPath)) {
-        throw new Error('Font GreatVibes-Regular-webfont.ttf tidak ditemukan di folder fonts/.');
-    }
-    if (!fs.existsSync(templatePath)) {
-        throw new Error('Gambar template.jpg tidak ditemukan di folder public/assets/.');
-    }
-
-    await fs.promises.mkdir(config.certificatesDir, { recursive: true });
-
-    const filename = `cert-${incidentId}-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}.pdf`;
-    const outputPath = path.join(config.certificatesDir, filename);
-    const dbPath = `uploads/certificates/${filename}`;
-
-    await new Promise((resolve, reject) => {
-        const doc = new PDFDocument({
-            size: [TEMPLATE_WIDTH, TEMPLATE_HEIGHT],
-            margin: 0,
-            info: {
-                Title: `Sertifikat Apresiasi - ${safeName}`,
-                Author: 'CSIRT Diskominfotik Provinsi Lampung',
-                Subject: 'Apresiasi Pelaporan Insiden Keamanan Siber',
-            },
-        });
-
-        const stream = fs.createWriteStream(outputPath);
-        stream.on('finish', resolve);
-        stream.on('error', reject);
-        doc.on('error', reject);
-
-        doc.pipe(stream);
-
-        // Background template sertifikat
-        doc.image(templatePath, 0, 0, {
-            width: TEMPLATE_WIDTH,
-            height: TEMPLATE_HEIGHT,
-        });
-
-        // Font kaligrafi lokal
-        doc.registerFont('GreatVibes', fontPath);
-        doc.font('GreatVibes').fillColor('#000000');
-
-        // Sesuaikan ukuran font jika nama sangat panjang
-        let fontSize = BASE_FONT_SIZE;
-        doc.fontSize(fontSize);
-        while (doc.widthOfString(safeName) > MAX_TEXT_WIDTH && fontSize > MIN_FONT_SIZE) {
-            fontSize -= 2;
-            doc.fontSize(fontSize);
+async function generateCertificatePdf(incident,response){
+    const key=crypto.randomUUID()+'.pdf';
+    const file=path.join(await privateRoot(),key);
+    const doc=new PDFDocument({size:'A4',margin:60,info:{Title:'Surat Keterangan Penanganan Insiden',Author:'CSIRT Provinsi Lampung'}});
+    const writing=pipeline(doc,fs.createWriteStream(file,{flags:'wx',mode:0o600}));
+    try{
+        doc.font('Helvetica-Bold').fillColor('#135397').fontSize(18).text('CSIRT Provinsi Lampung');
+        doc.font('Helvetica').fillColor('#333333').fontSize(10).text('Dinas Komunikasi, Informatika dan Statistik Provinsi Lampung');
+        doc.moveDown(2).fontSize(17).font('Helvetica-Bold').text('Surat Keterangan Penanganan Insiden');
+        doc.moveDown().font('Courier').fontSize(13).text(incident.ticket_ref);
+        doc.font('Helvetica').fontSize(11).moveDown();
+        for(const [label,value] of [
+            ['Instansi pelapor',incident.agency_name],['Insiden',incident.incident_title],
+            ['Tanggal laporan',new Date(incident.reported_at).toLocaleDateString('id-ID',{timeZone:'Asia/Jakarta'})],
+            ['Status penanganan','Selesai'],['Tanggapan CSIRT',response||'Penanganan telah selesai.']
+        ]){
+            doc.font('Helvetica-Bold').text(label).font('Helvetica').text(value,{lineGap:3}).moveDown();
         }
-
-        // Hitung posisi Y agar baseline berada tepat di NAME_BASELINE_Y
-        const ascentPx = (doc._font.ascender / 1000) * fontSize;
-        const textY = NAME_BASELINE_Y - ascentPx;
-
-        doc.text(safeName, 0, textY, {
-            width: TEMPLATE_WIDTH,
-            align: 'center',
-            lineBreak: false,
-        });
-
+        doc.text('Bandar Lampung, '+new Date().toLocaleDateString('id-ID',{dateStyle:'long',timeZone:'Asia/Jakarta'}));
+        doc.text('Bidang Persandian dan Keamanan Informasi');
+        doc.moveDown().fontSize(10).text('csirt@lampungprov.go.id   (0721) 481107');
+        if(!config.isProduction)doc.moveDown().text('Simulasi lokal. Dokumen ini tidak berlaku sebagai surat resmi.');
         doc.end();
-    });
-
-    return dbPath;
+        await writing;
+        return {key,file};
+    }catch(err){
+        doc.destroy();await writing.catch(()=>{});
+        if(err.code!=='EEXIST')await fs.promises.unlink(file).catch(()=>{});
+        throw err;
+    }
 }
-
-module.exports = { generateCertificatePdf };
+module.exports={generateCertificatePdf};

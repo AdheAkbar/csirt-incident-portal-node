@@ -7,11 +7,23 @@ const LOCKOUT_DURATION_MS = 5 * 60 * 1000; // 5 menit
 
 function ensureCsrfToken(req, res, next) {
     if (!req.session) return next(new Error('Session tidak tersedia.'));
-    if (!req.session.csrfToken) {
-        req.session.csrfToken = crypto.randomBytes(32).toString('hex');
+    if (req.session.csrfToken) {
+        res.locals.csrfToken = req.session.csrfToken;
+        return next();
     }
-    res.locals.csrfToken = req.session.csrfToken;
-    next();
+    req.session.csrfToken = crypto.randomBytes(32).toString('hex');
+    // Jangan kirim token atau cookie jika sesi baru gagal disimpan.
+    req.session.save(err => {
+        if (err) {
+            req.session = null;
+            const message = 'Sesi belum tersedia. Coba lagi sebentar.';
+            return req.originalUrl.startsWith('/api/')
+                ? res.status(503).json({ message })
+                : res.status(503).send(message);
+        }
+        res.locals.csrfToken = req.session.csrfToken;
+        next();
+    });
 }
 
 function isValidCsrfToken(provided, expected) {
@@ -59,9 +71,9 @@ function recordFailedLogin(req) {
     req.session.loginAttempts = attempts;
     if (attempts >= MAX_LOGIN_ATTEMPTS) {
         req.session.loginLockedAt = Date.now();
-        return '⛔ Diblokir sementara (3x Gagal)!';
+        return 'Tiga kali gagal masuk. Coba lagi dalam lima menit.';
     }
-    return 'Username/Password salah.';
+    return 'Nama pengguna atau kata sandi salah.';
 }
 
 function clearLoginAttempts(req) {

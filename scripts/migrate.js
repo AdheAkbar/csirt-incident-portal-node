@@ -80,6 +80,17 @@ async function migrate() {
             await conn.execute('INSERT INTO schema_migrations(version) VALUES (?)', [access]);
             console.log(access, 'berhasil diterapkan.');
         }
+        const ops = '003_operasional';
+        const [applied] = await conn.execute('SELECT version FROM schema_migrations WHERE version=?', [ops]);
+        if (!applied.length) {
+            const sql = fs.readFileSync(path.join(__dirname, '../migrations', ops + '.sql'), 'utf8');
+            for (const statement of sql.split(';').map(s => s.trim()).filter(Boolean)) {
+                const column = statement.match(/^ALTER TABLE incidents ADD COLUMN (\w+)/i);
+                if (!column || !names.has(column[1])) await conn.query(statement);
+            }
+            await conn.execute('INSERT INTO schema_migrations(version) VALUES (?)', [ops]);
+            console.log(ops, 'berhasil diterapkan.');
+        }
     } finally {
         try { await conn.query('SELECT RELEASE_LOCK(?)', [lock]); } finally { conn.release(); }
     }

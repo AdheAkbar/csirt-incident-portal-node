@@ -5,7 +5,6 @@ const bcrypt = require('bcryptjs');
 const db = require('../config/db');
 const config = require('../config/env');
 const { encryptId, decryptId } = require('../utils/crypto');
-const { generateCertificatePdf } = require('../utils/certificate');
 const { deleteUploadedFile } = require('../middleware/upload');
 const { loginLimiter } = require('../middleware/rateLimit');
 const {
@@ -19,55 +18,8 @@ const {
 
 const router = express.Router();
 
-const ALLOWED_STATUSES = new Set(['Pending', 'Approved', 'Rejected']);
-const VALID_PAGES = new Set([
-    'dashboard',
-    'notifications',
-    'inbox',
-    'archive',
-    'daily',
-    'agencies',
-    'categories',
-    'audit',
-    'monthly',
-    'settings',
-]);
-const MONTH_NAMES = [
-    'January', 'February', 'March', 'April', 'May', 'June',
-    'July', 'August', 'September', 'October', 'November', 'December',
-];
-
-function pad2(n) {
-    return String(n).padStart(2, '0');
-}
-
-function formatDateTimeShort(dateVal) {
-    const d = new Date(dateVal);
-    if (Number.isNaN(d.getTime())) return '-';
-    return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
-function formatDateTimeFull(dateVal) {
-    const d = new Date(dateVal);
-    if (Number.isNaN(d.getTime())) return '-';
-    return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${String(d.getFullYear()).slice(-2)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
-function formatTimeNow() {
-    const d = new Date();
-    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
 function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function parsePositiveInt(val, min, max) {
-    const s = String(val || '').trim();
-    if (!/^\d+$/.test(s)) return null;
-    const n = parseInt(s, 10);
-    if (n < min || n > max) return null;
-    return n;
 }
 
 function renderLogin(res, csrfToken, loginError = '') {
@@ -80,6 +32,7 @@ function renderLogin(res, csrfToken, loginError = '') {
 }
 
 // Semua route admin menyiapkan CSRF token
+router.use((_req,res,next)=>{res.set('Cache-Control','private, no-store'); next();});
 router.use(require('../middleware/session').adminSession, ensureCsrfToken);
 
 // Alias URL login ramah
@@ -89,7 +42,7 @@ router.get('/masuk-admin', (req, res) => {
     }
     const lockout = getLockoutState(req);
     const loginError = lockout.locked
-        ? `⛔ Terkunci. Tunggu ${lockout.minutesLeft} menit lagi.`
+        ? `Akses terkunci. Tunggu ${lockout.minutesLeft} menit lagi.`
         : '';
     return renderLogin(res, res.locals.csrfToken, loginError);
 });
@@ -98,7 +51,7 @@ router.get('/masuk-admin', (req, res) => {
 router.post('/masuk-admin', loginLimiter, requireCsrf, async (req, res) => {
     const lockout = getLockoutState(req);
     if (lockout.locked) {
-        return renderLogin(res, res.locals.csrfToken, `⛔ Terkunci. Tunggu ${lockout.minutesLeft} menit lagi.`);
+        return renderLogin(res, res.locals.csrfToken, `Akses terkunci. Tunggu ${lockout.minutesLeft} menit lagi.`);
     }
 
     await sleep(1000);
@@ -120,12 +73,15 @@ router.post('/masuk-admin', loginLimiter, requireCsrf, async (req, res) => {
         clearLoginAttempts(req);
         return req.session.regenerate((err) => {
             if (err) {
-                console.error('Session regenerate error:', err.message);
+                console.error('Gagal memperbarui sesi', err.code);
                 return renderLogin(res, res.locals.csrfToken, 'Gagal membuat sesi login.');
             }
             req.session.adminLoggedIn = true;
             req.session.csrfToken = require('crypto').randomBytes(32).toString('hex');
-            return res.redirect('/admin');
+            return req.session.save(error=>{
+                if(error){req.session=null;return res.status(503).send('Gagal menyimpan sesi.');}
+                res.redirect('/admin');
+            });
         });
     }
 
@@ -142,211 +98,64 @@ router.post('/admin/logout', requireAdmin, requireCsrf, (req, res) => {
     });
 });
 
-// Halaman utama admin panel (mendukung ?page=... dan ?action=edit&id=...)
-router.get('/admin', requireAdmin, async (req, res) => {
-    try {
-        const action = String(req.query.action || '');
-        let page = String(req.query.page || 'dashboard');
-        if (action === 'edit') {
-            page = 'edit';
-        } else if (!VALID_PAGES.has(page)) {
-            page = 'dashboard';
-        }
 
-        const statusFlash = String(req.query.status || '');
-
-        // Badge global untuk menu Laporan Masuk (tidak terpengaruh filter dashboard)
-        const [[pendingRow]] = await db.query(
-            "SELECT COALESCE(SUM(CASE WHEN status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending FROM incidents"
-        );
-
-        const [yearRows] = await db.query(
-            'SELECT DISTINCT YEAR(reported_at) AS year FROM incidents ORDER BY year DESC'
-        );
-        const availableYears = yearRows.map((r) => r.year).filter(Boolean);
-
-        const viewData = {
-            isLoggedIn: true,
-            csrfToken: res.locals.csrfToken,
-            page,
-            statusFlash,
-            statsSeverity: { critical: 0, high: 0, medium: 0, low: 0 },
-            statsStatus: { pending: 0, approved: 0, rejected: 0 },
-            badgePending: Number(pendingRow.pending || 0),
-            availableYears,
-            monthNames: MONTH_NAMES,
-            formatDateTimeShort,
-            formatDateTimeFull,
-            formatTimeNow,
-            encryptId,
-            // Default kosong per halaman
-            filterYear: String(req.query.filter_year || ''),
-            filterMonth: String(req.query.filter_month || ''),
-            filterDate: String(req.query.filter_date || ''),
-            hasActiveFilter: false,
-            filterLabel: '',
-            dashboardStats: { p: 0, a: 0, c: 0 },
-            recentReports: [],
-            listData: [],
-            incident: null,
-            agencies: [],
-            todayTotal: 0,
-            clientIp: req.ip || '127.0.0.1',
-            adminUsername: config.admin.username,
-        };
-
-        if (page === 'dashboard') {
-            const conditions = ['1=1'];
-            const params = [];
-            const labelParts = [];
-
-            const filterDate = viewData.filterDate;
-            if (/^\d{4}-\d{2}-\d{2}$/.test(filterDate)) {
-                conditions.push('DATE(reported_at) = ?');
-                params.push(filterDate);
-                labelParts.push(filterDate);
-                viewData.hasActiveFilter = true;
-            } else {
-                const m = parsePositiveInt(viewData.filterMonth, 1, 12);
-                const y = parsePositiveInt(viewData.filterYear, 2000, 2100);
-                if (m) {
-                    conditions.push('MONTH(reported_at) = ?');
-                    params.push(m);
-                    labelParts.push(MONTH_NAMES[m - 1]);
-                    viewData.hasActiveFilter = true;
-                }
-                if (y) {
-                    conditions.push('YEAR(reported_at) = ?');
-                    params.push(y);
-                    labelParts.push(String(y));
-                    viewData.hasActiveFilter = true;
-                }
-            }
-            viewData.filterLabel = labelParts.join(' ');
-
-            const whereClause = `WHERE ${conditions.join(' AND ')}`;
-
-            // KPI & data chart ikut terfilter sesuai periode yang dipilih
-            const [[filteredSeverity]] = await db.execute(
-                `SELECT
-                    COALESCE(SUM(CASE WHEN severity_level = 'Critical' THEN 1 ELSE 0 END), 0) AS critical,
-                    COALESCE(SUM(CASE WHEN severity_level = 'High' THEN 1 ELSE 0 END), 0) AS high,
-                    COALESCE(SUM(CASE WHEN severity_level = 'Medium' THEN 1 ELSE 0 END), 0) AS medium,
-                    COALESCE(SUM(CASE WHEN severity_level = 'Low' THEN 1 ELSE 0 END), 0) AS low
-                 FROM incidents ${whereClause}`,
-                params
-            );
-            viewData.statsSeverity = filteredSeverity;
-
-            const [[filteredStatus]] = await db.execute(
-                `SELECT
-                    COALESCE(SUM(CASE WHEN status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
-                    COALESCE(SUM(CASE WHEN status = 'Approved' THEN 1 ELSE 0 END), 0) AS approved,
-                    COALESCE(SUM(CASE WHEN status = 'Rejected' THEN 1 ELSE 0 END), 0) AS rejected
-                 FROM incidents ${whereClause}`,
-                params
-            );
-            viewData.statsStatus = filteredStatus;
-
-            viewData.dashboardStats = {
-                p: Number(filteredStatus.pending || 0),
-                a: Number(filteredStatus.approved || 0),
-                c: Number(filteredSeverity.critical || 0),
-            };
-
-            const [recent] = await db.execute(
-                `SELECT * FROM incidents ${whereClause} ORDER BY reported_at DESC LIMIT 5`,
-                params
-            );
-            viewData.recentReports = recent;
-        } else if (page === 'inbox' || page === 'archive') {
-            const statusFilter = page === 'inbox' ? "status = 'Pending'" : "status != 'Pending'";
-            const conditions = [statusFilter];
-            const params = [];
-            const y = parsePositiveInt(viewData.filterYear, 2000, 2100);
-            if (y) {
-                conditions.push('YEAR(reported_at) = ?');
-                params.push(y);
-            }
-            const [rows] = await db.execute(
-                `SELECT * FROM incidents WHERE ${conditions.join(' AND ')} ORDER BY reported_at DESC`,
-                params
-            );
-            viewData.listData = rows;
-        } else if (page === 'edit') {
-            const id = decryptId(String(req.query.id || ''));
-            if (id) {
-                const [rows] = await db.execute('SELECT * FROM incidents WHERE id = ?', [id]);
-                viewData.incident = rows[0] || null;
-            }
-        } else if (page === 'agencies') {
-            const [rows] = await db.query(
-                'SELECT agency_name, COUNT(*) AS tot FROM incidents GROUP BY agency_name ORDER BY tot DESC'
-            );
-            viewData.agencies = rows;
-        } else if (page === 'daily') {
-            const [[row]] = await db.query(
-                'SELECT COUNT(*) AS total FROM incidents WHERE DATE(reported_at) = CURDATE()'
-            );
-            viewData.todayTotal = Number(row.total || 0);
-        }
-
-        return res.render('admin', viewData);
-    } catch (err) {
-        console.error('Admin Page Error:', err.message);
-        return res.status(500).send('Terjadi kesalahan server saat memuat halaman admin.');
-    }
+const ai=require('./ai');
+const admin=require('../services/adminService');
+const PublicError=require('../services/publicError');
+const {filePath}=require('../utils/privateStorage');
+const route=fn=>(req,res,next)=>Promise.resolve(fn(req,res)).catch(err=>{
+    if(err instanceof PublicError)return res.status(err.status).json({message:err.message});
+    next(err);
 });
 
-// Update laporan (ACC / Reject / Pending + Generate Sertifikat PDF)
-router.post('/admin/incidents/update', requireAdmin, requireCsrf, async (req, res) => {
-    try {
-        const idUpd = parsePositiveInt(req.body.id, 1, Number.MAX_SAFE_INTEGER);
-        const status = String(req.body.status || '').trim();
-        let notes = String(req.body.admin_notes || '');
-        const responseText = String(req.body.admin_response || '');
-
-        if (!idUpd || !ALLOWED_STATUSES.has(status)) {
-            return res.status(400).send('Data pembaruan tidak valid.');
-        }
-
-        const [rows] = await db.execute(
-            'SELECT status, reporter_name, certificate_path FROM incidents WHERE id = ?',
-            [idUpd]
-        );
-        const current = rows[0];
-        if (!current) {
-            return res.status(404).send('Laporan tidak ditemukan.');
-        }
-
-        let certificateDbPath = current.certificate_path;
-
-        if (status === 'Approved') {
-            try {
-                certificateDbPath = await generateCertificatePdf(idUpd, current.reporter_name);
-            } catch (certErr) {
-                notes += ` [CERT ERROR: ${certErr.message}]`;
-            }
-        }
-
-        await db.execute(
-            'UPDATE incidents SET status = ?, admin_notes = ?, admin_response = ?, certificate_path = ? WHERE id = ?',
-            [status, notes, responseText, certificateDbPath, idUpd]
-        );
-
-        const redir = status === 'Pending' ? 'inbox' : 'archive';
-        return res.redirect(`/admin?page=${redir}&status=updated`);
-    } catch (err) {
-        console.error('Update Incident Error:', err.message);
-        return res.status(500).send('Gagal memperbarui laporan.');
-    }
+router.get('/admin',requireAdmin,(req,res)=>{
+    const page=['inbox','archive','agencies','settings'].includes(req.query.page)?req.query.page:'dashboard';
+    res.render('admin',{isLoggedIn:true,page,csrfToken:res.locals.csrfToken,adminUsername:config.admin.username,
+        editId:req.query.action==='edit'?decryptId(String(req.query.id||'')):null,models:ai.models});
 });
 
-// Hapus laporan (POST + CSRF + hapus file lampiran & sertifikat secara aman)
+router.get('/admin/data',requireAdmin,route(async(_req,res)=>{
+    const [items]=await db.query(`SELECT id,ticket_ref,agency_name,incident_title,severity_level,reported_at,
+        review_status,handling_status,archived_at,row_version FROM incidents ORDER BY reported_at DESC,id DESC`);
+    for(const row of items)row.token=encryptId(row.id);
+    res.json({items,model:await ai.activeModel()});
+}));
+
+router.get('/admin/incidents/:token',requireAdmin,route(async(req,res)=>{
+    const id=decryptId(req.params.token);
+    if(!id)throw new PublicError(404,'Tiket tidak ditemukan.');
+    const [[item]]=await db.execute(`SELECT id,ticket_ref,reporter_name,reporter_email,incident_title,
+        agency_name,severity_level,description,asset,category,admin_notes,admin_response,review_status,
+        handling_status,row_version,DATE_FORMAT(incident_date,'%Y-%m-%d') AS incident_date,
+        (SELECT id FROM attachments WHERE incident_id=incidents.id AND inspection_status='READY' AND removed_at IS NULL LIMIT 1) AS attachment
+        FROM incidents WHERE id=?`,[id]);
+    if(!item)throw new PublicError(404,'Tiket tidak ditemukan.');
+    const [events]=await db.execute(`SELECT event_type,internal_note,public_message,DATE_FORMAT(created_at,'%Y-%m-%dT%H:%i:%sZ') AS created_at
+        FROM incident_events WHERE incident_id=? ORDER BY created_at DESC,id DESC`,[id]);
+    res.json({...item,events});
+}));
+router.get('/admin/evidence/:id',requireAdmin,route(async(req,res)=>{
+    if(!/^\d+$/.test(req.params.id))throw new PublicError(404,'Bukti tidak tersedia.');
+    const [[row]]=await db.execute("SELECT storage_key FROM attachments WHERE id=? AND inspection_status='READY' AND removed_at IS NULL",[req.params.id]);
+    res.download(await filePath(row?.storage_key),'bukti.pdf',{cacheControl:false});
+}));
+router.post('/admin/incidents/update',requireAdmin,requireCsrf,route(async(req,res)=>{
+    if(!/^\d{1,20}$/.test(String(req.body.id))||!['string','number'].includes(typeof req.body.id))
+        throw new PublicError(400,'Nomor laporan tidak valid.');
+    const result=await admin.update(req.body);
+    if(req.is('application/json'))return res.json(result);
+    res.redirect('/admin?page=inbox');
+}));
+router.post('/admin/settings',requireAdmin,requireCsrf,route(async(req,res)=>{
+    if(!ai.models.includes(req.body.model))throw new PublicError(400,'Model tidak valid.');
+    await db.execute("INSERT INTO portal_settings (setting_name,setting_value) VALUES ('ai_model',?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)",[req.body.model]);
+    res.json({model:req.body.model});
+}));
+
 router.post('/admin/incidents/delete', requireAdmin, requireCsrf, async (req, res) => {
     try {
-        const idDel = parsePositiveInt(req.body.id, 1, Number.MAX_SAFE_INTEGER);
-        if (!idDel) {
+        const idDel = /^\d+$/.test(String(req.body.id)) ? Number(req.body.id) : null;
+        if (!Number.isSafeInteger(idDel) || !idDel) {
             return res.status(400).send('ID laporan tidak valid.');
         }
 
@@ -367,7 +176,7 @@ router.post('/admin/incidents/delete', requireAdmin, requireCsrf, async (req, re
         if (err.code === 'ER_ROW_IS_REFERENCED_2') {
             return res.status(409).send('Riwayat laporan dilindungi. Laporan tidak dihapus.');
         }
-        console.error('Delete Incident Error:', err.message);
+        console.error('Delete Incident Error:', err.code);
         return res.status(500).send('Gagal menghapus laporan.');
     }
 });

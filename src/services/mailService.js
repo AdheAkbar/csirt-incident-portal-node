@@ -14,7 +14,13 @@ const transport = mock ? null : nodemailer.createTransport({
 
 exports.send = async (email,code) => {
     if (mock) {
-        console.info('Kode verifikasi simulasi lokal:',code);
+        const fs = require('node:fs/promises');
+        const path = require('node:path');
+        const dir = path.join(config.rootDir,'storage','mail');
+        await fs.mkdir(dir,{recursive:true,mode:0o700});
+        const file = path.join(dir,require('node:crypto').randomUUID()+'.txt');
+        await fs.writeFile(file,'Simulasi lokal untuk '+email+'\nKode verifikasi: '+code+'\nBerlaku 10 menit.',{mode:0o600,flag:'wx'});
+        setTimeout(()=>fs.unlink(file).catch(()=>{}),600000).unref();
         return;
     }
     await transport.sendMail({from,to:{address:email,name:''},subject:'Kode verifikasi CSIRT Lampung',

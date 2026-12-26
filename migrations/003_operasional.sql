@@ -1,0 +1,6 @@
+ALTER TABLE incidents ADD COLUMN category VARCHAR(80) NULL;
+ALTER TABLE incidents ADD COLUMN asset VARCHAR(255) NULL;
+CREATE TABLE IF NOT EXISTS portal_settings (
+    setting_name VARCHAR(64) PRIMARY KEY,
+    setting_value VARCHAR(128) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

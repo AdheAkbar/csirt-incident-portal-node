@@ -1,4 +1,5 @@
 'use strict';
+process.env.LOCAL_CHAT='0';
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -207,4 +208,152 @@ test('Tampilan seluler, tablet, desktop, OTP dan keluar',async t=>{
         assert.equal(await page.textContent('#private'),'');
         assert.deepEqual(errors,[]);
     } finally { await browser.close(); }
+});
+
+const makeReporter=browser;
+test('Alur terpadu dari laporan sampai surat, arsip dan proksi AI',async t=>{
+    resetLimit();
+    const express=require('express');
+    const stub=express();
+    const key=randomUUID();
+    const seen=[];
+    stub.use(express.json(),(req,res,next)=>{
+        if(req.headers.authorization!=='Bearer '+key)return res.sendStatus(401);
+        next();
+    });
+    stub.get('/v1/models',(_req,res)=>res.json({data:[{id:'AdheRouter'}]}));
+    stub.post('/v1/chat/completions',(req,res)=>{
+        seen.push(req.body);
+        res.json({choices:[{message:{content:'Tanggapan uji dalam bahasa Indonesia.'}}]});
+    });
+    const local=stub.listen(0,'127.0.0.1');await once(local,'listening');
+    t.after(()=>local.close());
+    process.env.NINEROUTER_BASE_URL='http://127.0.0.1:'+local.address().port+'/v1';
+    process.env.NINEROUTER_API_KEY=key;
+    process.env.NINEROUTER_MODEL='AdheRouter';
+    const chrome=process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe';
+    const browser=await require('playwright-core').chromium.launch({executablePath:chrome,headless:true});
+    t.after(()=>browser.close());
+    const page=await browser.newPage({viewport:{width:1440,height:920}});
+    const staff=await browser.newPage({viewport:{width:1440,height:920}});
+    const errors=[];
+    for(const tab of [page,staff]){
+        tab.setDefaultTimeout(6500);
+        tab.on('pageerror',error=>errors.push(error.name+' '+error.message.slice(0,80)));
+        await tab.route('https://www.google.com/recaptcha/**',route=>route.fulfill({contentType:'application/javascript',
+            body:"window.grecaptcha={ready:fn=>fn(),render:()=>{const i=document.createElement('input');i.type='hidden';i.name='g-recaptcha-response';i.value='simulasi';document.querySelector('#captcha').append(i);return 1},reset:()=>{}}"}));
+    }
+    const email='alur@example.test';
+    const title='Gangguan integrasi uji';
+    await page.goto(url+'/lapor');
+    await page.waitForSelector('[name="g-recaptcha-response"]',{state:'attached'});
+    for(const [name,value] of Object.entries({...fields,reporter_email:email,incident_title:title,asset:'portal.example.test'})){
+        if(name==='severity_level')await page.check('[name=severity_level][value=High]');
+        else if(name!=='g-recaptcha-response')await page.fill('[name='+name+']',value);
+    }
+    await page.selectOption('[name=category]','Gangguan layanan');
+    await page.setInputFiles('[name=incident_file]',{name:'bukti.pdf',mimeType:'application/pdf',buffer:proof});
+    await page.click('#incident [type=submit]');
+    await page.waitForSelector('#success');
+    const ref=await page.textContent('#reference');
+    assert.match(ref,/^LMP-[0-9A-Z]{4}$/);
+    await page.click('#trackLink');
+    await page.fill('#request input',email);await page.click('#request button');
+    await page.waitForSelector('#verify input');
+    await page.fill('#verify input',mailbox.get(email));await page.click('#verify button.primary');
+    await page.waitForSelector('.timeline');
+    assert.ok((await page.textContent('#private')).includes('portal.example.test'));
+    await page.fill('#follow textarea','Catatan baru dari pelapor');await page.click('#follow button');
+    await page.waitForSelector('.timeline :text("Catatan baru dari pelapor")');
+    await page.click('.segmented-track [data-view=asisten]');
+    await page.click('#linked button');
+    for(const text of ['Lihat status tiket','Apa langkah berikutnya?']){
+        await page.fill('#chat textarea',text);
+        await page.click('#chat button');await page.waitForSelector('#chat button:enabled');
+    }
+    assert.equal(seen.length,2);
+    assert.equal(seen[1].messages.length,4);
+    assert.equal(seen[1].model,'AdheRouter');
+    assert.equal(JSON.stringify(seen).includes(email),false);
+    await page.click('.bot:last-child button:nth-child(2)');
+    await page.waitForSelector('#incident');
+    assert.match(await page.inputValue('[name=description]'),/langkah berikutnya/);
+    await staff.goto(url+'/masuk-admin');
+    await staff.fill('[name=username]',config.admin.username);
+    const password=fs.readFileSync('storage/demo/akses-lokal.txt','utf8').split('Kata sandi: ')[1];
+    await staff.fill('[name=password]',password);
+    await staff.click('form .primary');
+    await staff.waitForSelector('.metrics b');
+    assert.equal(await staff.locator('.metrics b').count(),4);
+    assert.equal(await staff.locator('canvas:visible').count(),2);
+    await staff.screenshot({path:path.join(process.env.CSIRT_SCREEN_DIR,'studio.png')});
+    await staff.setViewportSize({width:375,height:900});
+    assert.equal(await staff.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    await staff.setViewportSize({width:1440,height:920});
+    await staff.click('[data-page=inbox]');
+    await staff.fill('#find',ref);
+    await staff.click('tbody button');
+    await staff.waitForSelector('#events :text("Catatan baru dari pelapor")');
+    const evidence=await staff.getAttribute('#caseInfo a','href');
+    assert.equal((await staff.request.get(url+evidence)).status(),200);
+    assert.notEqual((await page.request.get(url+evidence,{maxRedirects:0})).status(),200);
+    await staff.selectOption('[name=handling_status]','RESOLVED');
+    await staff.fill('[name=admin_notes]','Catatan internal untuk pengujian');
+    await staff.click('#draft');await staff.waitForSelector('#draft:enabled');
+    assert.match(await staff.inputValue('#response'),/Tanggapan uji/);
+    await staff.click('#caseForm [type=submit]');
+    await staff.waitForSelector('#dossier',{state:'hidden'});
+    await staff.waitForSelector('tbody .tag:text("Selesai")');
+    const download=staff.waitForEvent('download');await staff.click('#csv');
+    const csv=fs.readFileSync(await (await download).path(),'utf8');
+    assert.ok(csv.includes(ref)&&csv.includes('Selesai'));
+    await staff.click('tbody button');await staff.click('#archive');
+    await staff.click('.toast button');
+    await staff.waitForSelector('tbody button');
+    await page.goto(url+'/lapor#lacak/'+ref);
+    await page.waitForSelector('#showCert');
+    assert.equal((await page.textContent('#private')).includes('Catatan internal untuk pengujian'),false);
+    assert.ok((await page.textContent('#private')).includes('Tanggapan uji'));
+    await page.click('#showCert');
+    const href=await page.getAttribute('#pdf','href');
+    const doc=await page.request.get(url+href);
+    assert.equal(doc.status(),200);
+    assert.equal((await doc.body()).subarray(0,5).toString(),'%PDF-');
+    assert.equal((await staff.request.get(url+href)).status(),401);
+    const other=makeReporter();
+    const otherEmail='lain@example.test';
+    await submit(201,{reporter_email:otherEmail},null);
+    await other('portal');
+    const {challenge_ref}=await other('report-access/request',{email:otherEmail},202);
+    await other('report-access/verify',{challenge_ref,code:mailbox.get(otherEmail)});
+    await other(href.slice(5),null,404);
+    await other('reports/'+ref+'/notes',{note:'Tidak boleh tersimpan'},404);
+    const printed=await page.pdf({format:'A4'});
+    assert.ok(printed.length>1000);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#cert',{state:'hidden'});
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'showCert');
+    await staff.click('[data-page=settings]');
+    await staff.selectOption('#modelForm select','Bandel-Gacor');await staff.click('#modelForm .primary');
+    await staff.waitForSelector('.toast:text("Model aktif disimpan")');
+    assert.equal((await (await page.request.get(url+'/api/ai/health')).json()).model,'Bandel-Gacor');
+    await page.click('.segmented-track [data-view=asisten]');
+    await page.fill('#chat textarea','Bagaimana menyiapkan kronologi?');
+    await page.click('#chat button');
+    await page.waitForSelector('#chats small:text("Bandel-Gacor")');
+    assert.equal(seen.at(-1).model,'Bandel-Gacor');
+    await page.click('.segmented-track [data-view=lacak]');
+    await staff.click('[data-page=inbox]');
+    await staff.fill('#find',ref);
+    await staff.click('tbody button');
+    await staff.selectOption('[name=handling_status]','MITIGATING');
+    await staff.click('#caseForm [type=submit]');
+    await staff.waitForSelector('#dossier',{state:'hidden'});
+    assert.equal((await page.request.get(url+href)).status(),404);
+    await staff.click('form[action="/admin/logout"] button');
+    await staff.waitForSelector('[name=password]');
+    await page.click('#logout');
+    await page.waitForSelector('#request input');
+    assert.equal((await page.request.get(url+href)).status(),401);
+    assert.deepEqual(errors,[]);
 });

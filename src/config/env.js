@@ -62,10 +62,16 @@ const config = {
 
 const requiredVars = [
     ['ENCRYPTION_KEY', config.encryptionKey],
-    ['RECAPTCHA_SECRET_KEY', config.recaptcha.secretKey],
     ['ADMIN_USERNAME', config.admin.username],
     ['ADMIN_PASSWORD_HASH', config.admin.passwordHash],
 ];
+// Pengaturan lokal tidak dapat menonaktifkan verifikasi pada server produksi.
+if (config.nodeEnv === 'development' && !local && process.env.RECAPTCHA_ENABLED === '0') {
+    config.recaptcha.siteKey = '';
+}
+if (config.isProduction || config.recaptcha.siteKey) {
+    requiredVars.push(['RECAPTCHA_SECRET_KEY',config.recaptcha.secretKey],['RECAPTCHA_SITE_KEY',config.recaptcha.siteKey]);
+}
 
 const missing = requiredVars.filter(([, value]) => !value).map(([name]) => name);
 if (missing.length > 0) {

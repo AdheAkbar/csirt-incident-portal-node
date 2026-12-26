@@ -8,6 +8,7 @@ const VERIFY_URL = 'https://www.google.com/recaptcha/api/siteverify';
  * Verifikasi token Google reCAPTCHA v2 di sisi server.
  */
 async function verifyRecaptcha(responseToken, remoteIp) {
+    if (!config.isProduction && !config.recaptcha.siteKey) return { ok:true };
     if (!responseToken || typeof responseToken !== 'string') {
         return { ok: false, message: 'Verifikasi reCAPTCHA wajib diisi.' };
     }

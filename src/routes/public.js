@@ -16,6 +16,9 @@ const route = handler => (req,res,next) => Promise.resolve(handler(req,res)).cat
 router.get(['/','/lapor'], (_req,res) => res.sendFile(path.join(config.publicDir,'index.html')));
 
 router.post('/api/incidents',submitLimiter,(req,res,next) => {
+    if (req.get('sec-fetch-site') === 'cross-site') {
+        return res.status(403).json({message:'Kirim laporan melalui halaman portal.'});
+    }
     upload.single('incident_file')(req,res,err => {
         if (!err) return next();
         const large = err.code === 'LIMIT_FILE_SIZE';
@@ -27,7 +30,8 @@ router.post('/api/incidents',submitLimiter,(req,res,next) => {
 }));
 
 router.get('/api/portal',ensureCsrfToken,(req,res) => {
-    res.json({csrf_token:req.session.csrfToken,site_key:config.recaptcha.siteKey,authenticated:!!req.session.reporterId,
+    res.json({csrf_token:req.session.csrfToken,site_key:config.recaptcha.siteKey,mail_simulation:config.mailMode==='mock',
+        local:!config.isProduction, authenticated:!!req.session.reporterId,
         remaining_ms:req.session.reporterId ? req.session.cookie.maxAge : 0});
 });
 
@@ -59,6 +63,15 @@ router.get('/api/reports',route(async (req,res) => {
 }));
 router.get('/api/reports/:ticket',route(async (req,res) => {
     res.json(await access.detail(req.session.reporterId,req.params.ticket));
+}));
+router.post('/api/reports/:ticket/notes',requireCsrf,route(async (req,res) => {
+    await access.addNote(req.session.reporterId,req.params.ticket,req.body.note);
+    res.status(201).json({message:'Catatan disimpan.'});
+}));
+router.get('/api/documents/certificate/:id',reportLookupLimiter,route(async (req,res) => {
+    if (!req.session.reporterId) throw new PublicError(401,'Verifikasi email terlebih dahulu.');
+    const file = await access.certificate(req.session.reporterId,req.params.id);
+    res.download(file,'surat-penanganan.pdf',{cacheControl:false});
 }));
 
 router.use((err,req,res,next) => {

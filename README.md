@@ -1,5 +1,21 @@
 # CSIRT Incident Response Portal (Node.js + MySQL)
 
+## Menjalankan portal dan chatbot di Windows
+
+Siapkan Node.js 24 x64, Git, curl.exe dan XAMPP dengan MariaDB di `C:\xampp\mysql\bin` (atau atur `MYSQL_BIN_DIR`). Jalankan dari folder proyek setelah clone atau pull.
+
+```powershell
+npm ci
+npm run local:ai
+```
+
+Buka [Asisten AI](http://127.0.0.1:3100/lapor#asisten) setelah alamat muncul di terminal. Biarkan terminal terbuka. Instalasi pertama mengunduh runtime dan model Qwen 1,1 GB melalui HTTPS serta memeriksa SHA-256 model. Untuk memulai lagi cukup jalankan `npm run local:ai`.
+
+Mode demo membuat database terpisah, akun di `storage/demo/akses-lokal.txt` dan simulasi email. Tidak perlu menyalin .env, data pelapor atau kunci. Chat pelapor memakai CPU setempat. Integrasi 9Router dan draf generatif admin memerlukan konfigurasi terpisah. Untuk pengujian Chrome di terminal kedua gunakan `$env:LOCAL_PORT=3100` lalu `node --test tests/local-chat.test.js`.
+
+
+**Panduan aktif** — [Portal CSIRT Lampung, Fase 1–7](PANDUAN-PORTAL.md). Gunakan panduan ini untuk konfigurasi, peluncur, pengujian, dan batasan integrasi saat ini. Bagian di bawah mendokumentasikan versi migrasi awal.
+
 Portal pelaporan insiden keamanan siber untuk Diskominfotik Provinsi Lampung — dimigrasikan dari PHP ke **Node.js + Express + MySQL** dengan seluruh fitur keamanan (VAPT) dan tampilan UI/UX yang tetap dipertahankan.
 
 ## Struktur Folder

@@ -30,14 +30,11 @@ app.use(
                 defaultSrc: ["'self'"],
                 scriptSrc: [
                     "'self'",
-                    "'unsafe-inline'",
-                    'https://cdn.tailwindcss.com',
-                    'https://cdn.jsdelivr.net',
                     'https://www.google.com',
                     'https://www.gstatic.com',
                 ],
-                scriptSrcAttr: ["'unsafe-inline'"],
-                styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+                scriptSrcAttr: ["'none'"],
+                styleSrc: ["'self'"],
                 fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
                 imgSrc: ["'self'", 'data:', 'blob:', 'https://www.gstatic.com'],
                 frameSrc: [
@@ -72,11 +69,7 @@ app.get(['/', '/lapor', '/index.html'], helmet.contentSecurityPolicy({
         upgradeInsecureRequests: config.isProduction ? [] : null,
     },
 }));
-for (const font of ['plus-jakarta-sans','jetbrains-mono']) {
-    app.get('/fonts/' + font + '.woff2', (_req,res) => {
-        res.sendFile(require.resolve('@fontsource-variable/' + font + '/files/' + font + '-latin-wght-normal.woff2'));
-    });
-}
+app.use(require('./routes/assets'));
 app.use('/api', (_req,res,next) => {
     res.set({
         'Cache-Control':'no-store, no-cache, must-revalidate, private',
@@ -90,6 +83,7 @@ app.use('/api', (_req,res,next) => {
 app.use(express.urlencoded({ extended: false, limit: '1mb' }));
 app.use(express.json({ limit: '1mb' }));
 
+app.use('/api/ai', require('./routes/ai'));
 app.use('/api', reporterSession);
 
 // File statis publik (tanpa directory listing)
@@ -101,20 +95,7 @@ app.use(
     })
 );
 
-// Sajikan uploads/ dengan header keamanan (nosniff, tanpa eksekusi script)
-app.use(
-    '/uploads',
-    (_req, res, next) => {
-        res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-        next();
-    },
-    express.static(config.uploadsDir, {
-        index: false,
-        dotfiles: 'deny',
-        extensions: ['pdf', 'jpg', 'jpeg', 'png'],
-    })
-);
+// Bukti dan surat hanya tersedia melalui rute yang memeriksa sesi.
 
 // Routes
 app.use('/', publicRoutes);
@@ -131,6 +112,7 @@ app.use((_req, res) => {
 // Error Handler global (tidak membocorkan stack trace ke pengguna)
 app.use((err, _req, res, _next) => {
     console.error('Kesalahan server:', err.code || 'INTERNAL');
+    if (res.headersSent) return _next(err);
     if (_req.originalUrl.startsWith('/api/')) {
         const status = [400,413].includes(err.status) ? err.status : 500;
         return res.status(status).json({message:status === 500 ? 'Terjadi kesalahan internal server.' : 'Periksa data permintaan.'});
@@ -139,10 +121,16 @@ app.use((err, _req, res, _next) => {
 });
 
 if (require.main === module) {
-    app.listen(config.port, config.db.socketPath ? '127.0.0.1' : undefined, () => {
+    const server = app.listen(config.port, config.isProduction ? undefined : '127.0.0.1', () => {
         console.log(`🚀 CSIRT Incident Portal (Node.js) berjalan di http://localhost:${config.port}`);
         console.log(`   - Formulir Publik : http://localhost:${config.port}/lapor`);
         console.log(`   - Panel Admin     : http://localhost:${config.port}/masuk-admin`);
+    });
+    server.on('error', err => {
+        console.error(err.code === 'EADDRINUSE'
+            ? 'Port ' + config.port + ' sedang dipakai. Periksa proses sebelumnya atau ubah PORT di .env.'
+            : 'Server gagal dijalankan: ' + err.code);
+        process.exitCode = 1;
     });
 }
 

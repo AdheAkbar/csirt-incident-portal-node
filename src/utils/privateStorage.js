@@ -22,3 +22,15 @@ async function privateRoot(create = true) {
 }
 
 module.exports = { inside, privateRoot };
+
+async function filePath(key) {
+    const missing = new (require('../services/publicError'))(404,'Dokumen tidak tersedia.');
+    if (typeof key !== 'string' || !/^[\da-f-]{36}\.pdf$/i.test(key)) throw missing;
+    try {
+        const root = await privateRoot(false);
+        const file = await fs.realpath(path.join(root,key));
+        if (inside(root,file) && (await fs.stat(file)).isFile()) return file;
+    } catch { /* Dokumen tidak ditemukan. */ }
+    throw missing;
+}
+module.exports.filePath = filePath;

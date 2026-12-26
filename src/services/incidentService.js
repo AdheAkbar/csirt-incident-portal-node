@@ -32,6 +32,11 @@ function validate(body) {
         data[key] = body[key].normalize('NFC').replace(/\r\n?/g,'\n').trim();
     }
     data.reporter_email = normalizeEmail(data.reporter_email);
+    for (const [key,max] of [['asset',255],['category',80]]) {
+        const value = body[key] ?? '';
+        if (typeof value !== 'string' || value.length > max) throw new PublicError(400,'Periksa aset dan jenis insiden.');
+        data[key] = value.trim() || null;
+    }
     if (data.reporter_name.length > 150 || data.agency_name.length > 200 || data.incident_title.length > 255 ||
         Buffer.byteLength(data.description) > 65535) throw new PublicError(400,'Isi laporan melebihi batas panjang.');
     if (!['Critical','High','Medium','Low'].includes(data.severity_level)) throw new PublicError(400,'Keparahan tidak valid.');
@@ -69,7 +74,8 @@ async function submit(body, file, ip) {
     if (file && file.size > 5242880) throw new PublicError(413,'Ukuran PDF maksimal 5 MB.');
     const check = await captcha.verifyRecaptcha(body['g-recaptcha-response'],ip);
     if (!check.ok) throw new PublicError(check.status || 400,check.message);
-    const hash = sha(JSON.stringify([...fields.map(key => data[key]), file ? sha(file.buffer) : null]));
+    const extra = data.category || data.asset ? [data.category,data.asset] : [];
+    const hash = sha(JSON.stringify([...fields.map(key => data[key]), ...extra, file ? sha(file.buffer) : null]));
     const previous = await incidents.previous(data.submission_key);
     if (previous) return replay(previous,hash);
     if (file) await inspect(file);
